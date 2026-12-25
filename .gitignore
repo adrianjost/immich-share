@@ -1,0 +1,4 @@
+/data/
+/compose.yml
+.env
+__pycache__/

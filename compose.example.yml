@@ -1,0 +1,10 @@
+services:
+  immich-share:
+    image: ghcr.io/adrianjost/immich-share:latest
+    container_name: immich-share
+    restart: unless-stopped
+    volumes:
+      - ./data:/data   # config.env and state.db
+    # Lets the container use the host's Tailscale/VPN connection.
+    # Not needed if both servers are reachable over normal https URLs.
+    network_mode: host

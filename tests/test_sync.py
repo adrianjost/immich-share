@@ -38,6 +38,7 @@ class Mock:
         self.assets, self.files, self.meta = {}, {}, {}
         self.albums, self.people = {}, {}      # name -> set/list of asset ids
         self.album_ids, self.person_ids = {}, {}
+        self.twin = None                       # name of a second album with the same name
         self.keys = {"main": MAIN, "guest": GUEST}
         self.problems, self.uploads, self.fail_upload, self.fail_album = [], 0, False, False
         mock = self
@@ -131,7 +132,8 @@ class Mock:
 
     def route(self, method, path, q, body, file, key):
         if path == "/albums" and method == "GET":
-            return 200, [{"id": i, "albumName": n} for n, i in self.album_ids.items()]
+            twins = [{"id": str(uuid.uuid4()), "albumName": self.twin}] if self.twin else []
+            return 200, [{"id": i, "albumName": n} for n, i in self.album_ids.items()] + twins
         if path == "/albums":
             self.album(body["albumName"])
             return 201, {"id": self.album_ids[body["albumName"]]}
@@ -314,6 +316,25 @@ class SyncTest(unittest.TestCase):
         self.bob()
         self.assertEqual(self.b.names(), ["mine.jpg"])
         self.assertEqual(self.b.names("From Alice"), [])
+
+    def test_ids_instead_of_names(self):
+        self.a.add("face.jpg", people=["Bob"])
+        self.a.album("→ Bob"); self.b.album("From Alice")
+        share, person = self.a.album_ids["→ Bob"], self.a.person_ids["Bob"]
+        self.alice(share_people=[person.upper()], share_album=share)
+        self.bob(albums=[share.upper()], local_album=self.b.album_ids["From Alice"])
+        self.assertEqual(self.b.names("From Alice"), ["face.jpg"])
+
+    def test_unknown_album_id_is_an_error_not_a_new_album(self):
+        self.a.add("face.jpg", people=["Bob"])
+        self.assertFalse(self.alice(share_album=str(uuid.uuid4())))
+        self.assertEqual(self.a.albums, {})
+
+    def test_ambiguous_album_name_is_refused(self):
+        self.a.add("x.jpg", album="→ Bob")
+        self.a.twin = "→ Bob"
+        self.assertFalse(self.bob())
+        self.assertEqual(self.b.names(), [])
 
     def test_dry_run_changes_nothing(self):
         self.a.add("x.jpg", people=["Bob"])

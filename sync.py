@@ -20,6 +20,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 
 import requests
@@ -108,6 +109,14 @@ def wait(seconds, path, seen, poll=5):
             return
 
 
+def as_id(value):
+    """The normalised ID if the setting is a UUID, else None (then it's a name)."""
+    try:
+        return str(uuid.UUID(value)) if len(value) == 36 else None
+    except ValueError:
+        return None
+
+
 class Immich:
     def __init__(self, url, key, name):
         self.base = url.rstrip("/") + "/api"
@@ -131,15 +140,23 @@ class Immich:
         return self._req("PUT", path, **kw).json()
 
     # --- lookups -----------------------------------------------------------
-    def albums_by_name(self):
-        albums = self.get("/albums")
-        return {a["albumName"]: a["id"] for a in albums}
+    def find_album(self, name_or_id):
+        """Album ID for a name or ID, or None. Refuses to guess between equal names."""
+        wanted = as_id(name_or_id)
+        ids = [a["id"] for a in self.get("/albums")
+               if (a["id"] == wanted if wanted else a["albumName"] == name_or_id)]
+        if len(ids) > 1:
+            raise RuntimeError(f"{self.name}: several albums are named {name_or_id!r}, "
+                               f"use an ID instead: {', '.join(ids)}")
+        return ids[0] if ids else None
 
-    def people_by_name(self):
+    def people_ids(self):
+        """Maps every person name and every person ID to a list of person IDs."""
         out, page = {}, 1
         while True:
             data = self.get("/people", params={"page": page, "size": 500, "withHidden": "true"})
             for p in data.get("people", []):
+                out[p["id"]] = [p["id"]]
                 if p.get("name"):
                     out.setdefault(p["name"], []).append(p["id"])
             if not data.get("hasNextPage"):
@@ -203,9 +220,11 @@ class Immich:
             return self.post("/assets", data=data, files=files, timeout=900)
 
     def ensure_album(self, name):
-        existing = self.albums_by_name().get(name)
+        existing = self.find_album(name)
         if existing:
             return existing
+        if as_id(name):
+            raise RuntimeError(f"{self.name}: album ID {name} not found")
         log.info("Creating album %r", name)
         return self.post("/albums", json={"albumName": name})["id"]
 
@@ -253,9 +272,9 @@ def search_people(server, names, since):
     """Yield (asset, name) for photos of the named people, taken since `since`."""
     if not names:
         return
-    people = server.people_by_name()
+    people = server.people_ids()
     for name in names:
-        ids = people.get(name)
+        ids = people.get(as_id(name) or name)
         if not ids:
             log.warning("%s: person %r not found (is the face named?)", server.name, name)
             continue
@@ -295,13 +314,13 @@ def collect_candidates(remote, cfg):
     candidates = {}  # remote_id -> (asset, reason)
 
     if cfg["albums"]:
-        albums = remote.albums_by_name()
         for name in cfg["albums"]:
-            if name not in albums:
+            album_id = remote.find_album(name)
+            if not album_id:
                 log.warning("Remote album %r not found", name)
                 continue
             # No date limit here: what is in the album is meant to be shared.
-            for a in remote.search({**BASE_FILTER, "albumIds": {"any": [albums[name]]}}):
+            for a in remote.search({**BASE_FILTER, "albumIds": {"any": [album_id]}}):
                 candidates.setdefault(a["id"], (a, f"album:{name}"))
 
     for a, name in search_people(remote, cfg["people"], cfg["since"]):

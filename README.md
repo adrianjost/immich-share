@@ -84,6 +84,11 @@ after the current run) and applies them without a restart.
 | `LOCAL_ALBUM` | Your album for the copies | none |
 | `INTERVAL` | Seconds between runs; `0` runs once and exits | `900` |
 
+Albums and people can be given by name or by ID. IDs keep working after a rename; you find them
+in the address bar when you open the album or person in Immich (`/albums/<id>`, `/people/<id>`).
+A missing `SHARE_ALBUM` or `LOCAL_ALBUM` is created if you gave a name. If two albums share a name,
+the script stops and asks for the ID.
+
 Set at least one of `REMOTE_ALBUMS` and `REMOTE_PEOPLE`. Settings can also be passed as
 environment variables; the file wins.
 
